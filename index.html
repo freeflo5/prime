@@ -19,6 +19,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 main{flex:1;position:relative;margin-bottom:env(safe-area-inset-bottom)}
 iframe{position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0;pointer-events:none}
 iframe.on{opacity:1;pointer-events:auto;z-index:1}
+#ws{position:absolute;inset:0;z-index:5;background:#0d0b10;display:flex;flex-direction:column;justify-content:center;padding:28px;overflow:auto}#ws[hidden]{display:none}
 #sh{position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.6);display:flex;align-items:flex-end}
 #sh[hidden]{display:none}
 #pn{width:100%;max-height:88%;overflow:auto;background:#16121c;border-radius:20px 20px 0 0;padding:20px 18px calc(24px + env(safe-area-inset-bottom))}
@@ -34,7 +35,7 @@ input{width:100%;background:#0d0b10;border:1px solid rgba(255,255,255,.12);borde
 <button class="t" data-t="luna"><svg viewBox="0 0 96 96"><path d="M58 16A33 33 0 1 0 82 62A27 27 0 0 1 58 16ZM72 22v8M68 26h8M84 40v5M81.5 42.5h5"/></svg>Luna</button>
 <button id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
 </header>
-<main></main>
+<main><div id="ws" hidden></div></main>
 <div id="sh" hidden><div id="pn">
 <h2>Prime</h2>
 <h3>Apex cloud backup</h3><div id="sy"></div>
@@ -56,7 +57,7 @@ const J=(k,d)=>{try{return JSON.parse(L.getItem(k))||d}catch(e){return d}};
 const h=s=>{let x=0;for(let i=0;i<s.length;i++)x=(x*31+s.charCodeAt(i))|0;return s.length+':'+x};
 const snap=()=>Object.fromEntries(Object.keys(L).filter(k=>k.startsWith('apex')).map(k=>[k,L.getItem(k)]));
 const sigs=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,h(v)]));
-let busy=0,st='',tab,pend=0,gateDone=0;const fr={};
+let busy=0,st='',tab,pend=0,gateDone=0,wm='';const fr={};
 
 /* ---- Apex cloud sync: per-key, newest edit wins ---- */
 function track(){const cur=sigs(snap()),last=J(SL,{}),m=J(SM,{});let ch=0;
@@ -77,7 +78,7 @@ async function sync(){const c=L.getItem(SC);if(!c||busy)return;busy=1;
   mark('ok','Last synced '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));
   if(pull){tab==='apex'?pend=1:reload('apex')}
  }catch(e){mark('err','Sync problem: '+e.message)}
- busy=0;if(!$('#sh').hidden)paint()}
+ busy=0;if(!$('#sh').hidden)paint();if(wm==='fresh')ws()}
 
 /* ---- apps live in same-origin frames, so their storage and Firebase setups are untouched ---- */
 const dec=id=>new TextDecoder().decode(Uint8Array.from(atob($('#d-'+id).textContent.trim()),c=>c.charCodeAt(0)));
@@ -87,20 +88,40 @@ function reload(id){if(!fr[id])return;fr[id].remove();delete fr[id];mount(id)}
 function go(id){tab=id;L.setItem('prime_tab',id);mount(id);
  for(const k in fr)fr[k].classList.toggle('on',k===id);
  document.querySelectorAll('.t').forEach(b=>b.classList.toggle('on',b.dataset.t===id));
- if(id!=='apex'&&pend){pend=0;reload('apex')}}
+ if(id!=='apex'&&pend){pend=0;reload('apex')}
+ ws()}
+
+/* ---- personal Apex code: create / restore, with a first-run screen like Luna and Abode ---- */
+async function create(){const c=Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>'abcdefghjkmnpqrstuvwxyz23456789'[b%31]).join('');L.setItem(SC,c);L.removeItem(SM);L.removeItem(SL);await sync();return c}
+async function join(raw){const c=raw.trim().toLowerCase().replace(/[^a-z0-9]/g,'');if(!c)return false;
+ try{const r=await fetch(FB+c+K);if(!r.ok)throw 0;L.setItem(SC,c);L.setItem(SM,'{}');L.setItem(SL,JSON.stringify(sigs(snap())));await sync();reload('apex');return true}
+ catch(x){alert('Code not found, or no connection.');return false}}
+function ws(){const e=$('#ws'),c=L.getItem(SC);
+ if(tab!=='apex'||(wm!=='fresh'&&(c||sessionStorage.pskip))){e.hidden=true;return}
+ e.hidden=false;
+ e.innerHTML=wm==='fresh'
+ ?`<h2>Save your code</h2><p style="font-size:32px;letter-spacing:.06em;color:#00e5ff;margin:12px 0"><b>${c}</b></p><p>${st}</p><p>This code is the only way to get your Apex data back on a new phone or if something is wiped. Screenshot it or write it down.</p><div><button class="b" id="wc">Copy code</button><button class="b g" id="wd">I've saved it</button></div>`
+ :`<h2>Apex</h2><p>Your workouts save to your own code, like Luna and Abode. Create one now, or restore with a code you already have.</p><div><button class="b" id="wn">Create my code</button></div><input id="wj" placeholder="Restore with my code" autocapitalize="none"><div><button class="b g" id="wr">Restore</button><button class="b g" id="wk">Not now</button></div>`}
+$('#ws').onclick=async e=>{const t=e.target,id=t.id;if(t.tagName!=='BUTTON')return;
+ if(id==='wn'){await create();wm='fresh'}
+ else if(id==='wr'){if(await join($('#wj').value))wm=''}
+ else if(id==='wk')sessionStorage.pskip=1;
+ else if(id==='wc'){try{await navigator.clipboard.writeText(L.getItem(SC));t.textContent='Copied'}catch(x){}return}
+ else if(id==='wd')wm='';
+ ws()};
 
 /* ---- settings sheet ---- */
 function paint(all){const c=L.getItem(SC);$('#sy').innerHTML=c
- ?`<p>Your Apex code: <b>${c}</b><br>${st||'Not synced yet'}</p><p>Enter this code on another device to load your Apex data there. Each person should use their own code.</p><button class="b" id="sn">Sync now</button><button class="b g" id="sd">Stop syncing</button>`
+ ?`<p>Your Apex code: <b>${c}</b><br>${st||'Not synced yet'}</p><p>Enter this code on another device to load your Apex data there. Each person should use their own code.</p><button class="b" id="sn">Sync now</button><button class="b g" id="cp">Copy code</button><button class="b g" id="sd">Stop syncing</button>`
  :`<p>Saves your Apex data to the cloud so a new phone or a cleared browser can't wipe it.</p><button class="b" id="sc">Create my Apex code</button><input id="jc" placeholder="Or join an existing code" autocapitalize="none"><button class="b g" id="sj">Join</button>`;
  if(all){$('#ab').value=L.getItem('gcode')||'';$('#lu').value=L.getItem('luna_couple_code')||''}}
 $('#gear').onclick=()=>{paint(1);$('#sh').hidden=false};
 $('#sh').onclick=async e=>{const t=e.target,id=t.id;
  if(id==='sh'||id==='cl'){$('#sh').hidden=true;return}
  if(t.tagName!=='BUTTON')return;
- if(id==='sc'){const c=Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>'abcdefghjkmnpqrstuvwxyz23456789'[b%31]).join('');L.setItem(SC,c);L.removeItem(SM);L.removeItem(SL);await sync()}
- else if(id==='sj'){const c=$('#jc').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');if(!c)return;
-  try{const r=await fetch(FB+c+K);if(!r.ok)throw 0;L.setItem(SC,c);L.setItem(SM,'{}');L.setItem(SL,JSON.stringify(sigs(snap())));await sync();reload('apex')}catch(x){alert('Code not found, or no connection.')}}
+ if(id==='sc'){await create();wm='fresh';$('#sh').hidden=true;go('apex');return}
+ else if(id==='sj'){await join($('#jc').value)}
+ else if(id==='cp'){try{await navigator.clipboard.writeText(L.getItem(SC));t.textContent='Copied'}catch(x){}return}
  else if(id==='sn')await sync();
  else if(id==='sd'){if(confirm('Stop syncing this phone? Your data stays on the phone and in the cloud.')){L.removeItem(SC);mark('','')}}
  else if(t.dataset.sv){const a=t.dataset.sv==='abode'?['gcode','#ab']:['luna_couple_code','#lu'],v=$(a[1]).value.trim();if(v){L.setItem(a[0],v);reload(t.dataset.sv)}}
